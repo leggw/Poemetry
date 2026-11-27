@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Read, save, and write poetry, one poem at a time.">
+<title>Stillroom</title>
+<style>
+:root{color-scheme:light;font-family:system-ui,sans-serif;color:#252a25;background:#eeeee6;--ink:#25352c;--green:#304c3d;--border:#d5d7cb;--paper:#faf9f3;--muted:#555e52}
+*{box-sizing:border-box}body{margin:0}header{border-bottom:1px solid var(--border);padding:1rem max(5vw,1rem);display:flex;justify-content:space-between;align-items:center;gap:.7rem;flex-wrap:wrap}
+.brand{font: bold 1.9rem Georgia,serif;color:var(--green);letter-spacing:-.05em}nav,.actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+button,input,textarea{font:inherit}button{cursor:pointer;border:1px solid var(--border);border-radius:5px;padding:.65rem .85rem;background:var(--paper);color:var(--ink);min-height:44px}button:hover{border-color:var(--green)}button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid #677f57;outline-offset:3px}
+nav button,.quiet{background:transparent;border-color:transparent}nav [aria-current="page"],.primary{background:var(--green);border-color:var(--green);color:white}
+main,footer{width:min(100% - 2rem, 48rem);margin:auto}main{padding:clamp(1.8rem,6vw,4.5rem) 0 1.5rem}footer{border-top:1px solid var(--border);color:var(--muted);padding:1rem 0 2rem;font-size:.875rem}
+h1,h2{font-family:Georgia,serif;font-weight:normal;margin:0 0 1rem}h1{font-size:clamp(2rem,5vw,3.3rem);letter-spacing:-.045em;line-height:1.08}h2{font-size:1.6rem}p{line-height:1.55}.paper{background:var(--paper);border:1px solid var(--border);border-radius:8px;padding:clamp(1.2rem,6vw,3.8rem);box-shadow:0 10px 30px #25352c0a}.verse{white-space:pre-wrap;overflow-wrap:anywhere;font:clamp(1.1rem,3vw,1.35rem)/1.65 Georgia,serif;tab-size:4;margin:1.5rem 0 0}.reaction{margin-top:1.25rem}.muted{color:var(--muted)}.item{padding:1.2rem 0;border-bottom:1px solid var(--border)}.item:last-child{border:0}.item h2{margin-bottom:.5rem}form{display:grid;gap:1rem}label{display:grid;gap:.4rem}input,textarea{width:100%;background:white;color:inherit;border:1px solid #aeb5a7;border-radius:5px;padding:.7rem}textarea{min-height:14rem;resize:vertical;line-height:1.5}a{color:var(--green)}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">Stillroom</span>
+  <nav aria-label="Main navigation">
+    <button data-page="read" aria-current="page">Read</button>
+    <button data-page="write">Write</button>
+    <button data-page="saved">Saved</button>
+    <button data-page="mine">My poems</button>
+  </nav>
+</header>
+<main id="app"></main>
+<footer>Demo · Poems you write and reactions you leave stay in this browser.</footer>
+<template id="editor">
+  <h1 id="editor-title">Write a poem</h1>
+  <form class="paper">
+    <label>Title (optional)<input name="title" maxlength="160"></label>
+    <label>Poem<textarea name="body" required maxlength="20000" placeholder="Start with a line…"></textarea></label>
+    <div class="actions">
+      <button type="button" data-preview>Preview</button>
+      <button type="submit" value="draft">Save draft</button>
+      <button type="submit" value="submitted" class="primary">Submit to demo pool</button>
+    </div>
+    <section hidden aria-label="Poem preview" data-preview-panel></section>
+  </form>
+</template>
+<script>
+'use strict';
+const samples = [
+  {id:'s1', poet:'Ellis Reed', title:'After the rain', body:'A shopping cart stands\nin the swollen creek.\n\nAll afternoon the water\ntries each of its wheels.'},
+  {id:'s2', poet:'Mara Finch', title:'Spare key', body:'Under the flowerpot:\na key, an earwig,\nthe pale coin\nthe pot has made of grass.\n\nYou still leave it\nwhere I can find it.'},
+  {id:'s3', poet:'Ellis Reed', title:'Night shift', body:'By four in the morning\nthe vending machine\nis the only thing in the plant\nwith a light on inside.\n\nOn break I sit beside it\nwithout buying anything.'},
+  {id:'s4', poet:'Mara Finch', title:'Thaw', body:'The snow slides off the roof\nin a single piece.\n\nAll winter I thought\nthat sound would come\nfrom somewhere farther away.'},
+  {id:'s5', poet:'Avery Lane', title:'Little lake', body:'In the culvert the lake\nfits inside its own sound.\n\nI crouch to get a look\nand see the other side of the road.'},
+  {id:'s6', poet:'Avery Lane', title:'Sunday', body:'The library is closed.\nA man sits on the steps\nand finishes his book.\n\nFor a while I watch\nthe door reflected\nin his reading glasses.'}
+];
+const app = document.querySelector('#app');
+const storageKey = 'stillroom-v1';
+let state = {poems:[], votes:{}, saved:[]};
+let storageIssue = false;
+try {
+  const stored = localStorage.getItem(storageKey);
+  if (stored) state = JSON.parse(stored);
+} catch {
+  storageIssue = true;
+}
+const skipped = new Set();
+let current;
+let page = 'read';
+
+function persist() {
+  try { localStorage.setItem(storageKey, JSON.stringify(state)); }
+  catch { storageIssue = true; }
+  if (storageIssue) {
+    document.querySelector('footer').textContent = 'Browser storage is unavailable. Changes may be lost on reload.';
+  }
+}
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+function button(label, action, className) {
+  const node = element('button', label, className);
+  node.type = 'button';
+  node.addEventListener('click', action);
+  return node;
+}
+function verse(poem, heading = 'h1') {
+  const article = element('article');
+  article.append(element(heading, poem.title || 'Untitled'), element('p', poem.body, 'verse'));
+  return article;
+}
+function show(nextPage) {
+  page = nextPage;
+  for (const tab of document.querySelectorAll('nav button')) {
+    if (tab.dataset.page === nextPage) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  }
+  app.replaceChildren();
+}
+function focusHeading() {
+  const heading = app.querySelector('h1');
+  if (heading) {
+    heading.tabIndex = -1;
+    heading.focus();
+  }
+}
+function nextPoem() {
+  const available = samples.filter(poem => !state.votes[poem.id] && !skipped.has(poem.id));
+  current = available[Math.floor(Math.random() * available.length)];
+  read();
+  focusHeading();
+}
+function toggleSaved(id) {
+  state.saved = state.saved.includes(id)
+    ? state.saved.filter(savedId => savedId !== id)
+    : [...state.saved, id];
+  persist();
+}
+function read() {
+  show('read');
+  if (!current) {
+    const panel = element('section', undefined, 'paper');
+    panel.append(element('h1', 'You’re caught up'));
+    if (skipped.size) {
+      panel.append(element('p', 'You can come back to the poems you skipped.'));
+      panel.append(button('Revisit skipped poems', () => { skipped.clear(); nextPoem(); }, 'primary'));
+    } else {
+      panel.append(element('p', 'You’ve reacted to every sample poem. You can revisit your bookmarks in Saved.'));
+    }
+    app.append(panel);
+    return;
+  }
+  const poem = current;
+  const panel = verse(poem);
+  panel.className = 'paper';
+  const actions = element('div', undefined, 'actions reaction');
+  if (state.votes[poem.id] === 'like') {
+    panel.append(element('p', 'By ' + poem.poet, 'muted'));
+    const save = button(state.saved.includes(poem.id) ? 'Remove bookmark' : 'Save poem', () => {
+      toggleSaved(poem.id);
+      save.textContent = state.saved.includes(poem.id) ? 'Remove bookmark' : 'Save poem';
+    });
+    actions.append(save, button('More by this poet', () => profile(poem.poet)), button('Next poem', nextPoem, 'primary'));
+  } else {
+    for (const [label, value] of [['Liked it','like'], ['Neutral','neutral'], ['Didn’t like it','dislike']]) {
+      actions.append(button(label, () => {
+        state.votes[poem.id] = value;
+        persist();
+        if (value === 'like') {
+          read();
+          app.querySelector('.reaction button').focus();
+        } else nextPoem();
+      }, value === 'like' ? 'primary' : ''));
+    }
+    actions.append(button('Skip', () => { skipped.add(poem.id); nextPoem(); }, 'quiet'));
+  }
+  app.append(panel, actions);
+}
+function profile(poet) {
+  show('read');
+  app.append(element('h1', poet));
+  for (const poem of samples.filter(entry => entry.poet === poet)) {
+    const article = verse(poem, 'h2');
+    article.className = 'item';
+    app.append(article);
+  }
+  app.append(button('Back to poem', () => { read(); focusHeading(); }));
+  focusHeading();
+}
+function saved() {
+  show('saved');
+  app.append(element('h1', 'Saved poems'));
+  if (!state.saved.length) app.append(element('p', 'Poems you bookmark after liking them will appear here.', 'muted'));
+  for (const id of state.saved) {
+    const poem = samples.find(entry => entry.id === id);
+    if (!poem) continue;
+    const article = verse(poem, 'h2');
+    article.className = 'item';
+    article.append(element('p', 'By ' + poem.poet, 'muted'));
+    article.append(button('Remove bookmark', () => { toggleSaved(id); saved(); focusHeading(); }));
+    app.append(article);
+  }
+}
+function write(poem = null) {
+  show('write');
+  app.append(document.querySelector('#editor').content.cloneNode(true));
+  const form = app.querySelector('form');
+  const title = form.elements.title;
+  const body = form.elements.body;
+  const preview = form.querySelector('[data-preview-panel]');
+  const entry = () => ({title:title.value.trim(), body:body.value});
+  if (poem) {
+    app.querySelector('#editor-title').textContent = 'Edit draft';
+    title.defaultValue = poem.title;
+    body.defaultValue = poem.body;
+  }
+  body.addEventListener('input', () => body.setCustomValidity(''));
+  form.querySelector('[data-preview]').addEventListener('click', () => {
+    preview.replaceChildren(verse(entry(), 'h2'));
+    preview.hidden = false;
+  });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!body.value.trim()) {
+      body.setCustomValidity('Enter at least one line.');
+      body.reportValidity();
+      return;
+    }
+    const status = event.submitter?.value || 'draft';
+    const id = poem?.id || Date.now() + '-' + Math.random().toString(36).slice(2);
+    const updated = {...entry(), id, status};
+    state.poems = [updated, ...state.poems.filter(item => item.id !== id)];
+    persist();
+    mine();
+    focusHeading();
+  });
+}
+function mine() {
+  show('mine');
+  app.append(element('h1', 'My poems'));
+  if (!state.poems.length) app.append(element('p', 'Drafts and demo submissions will appear here.', 'muted'));
+  for (const poem of state.poems) {
+    const article = verse(poem, 'h2');
+    article.className = 'item';
+    if (poem.status === 'submitted') {
+      article.append(element('p', 'In demo pool · Only visible in this browser', 'muted'));
+      article.append(button('Withdraw to drafts', () => {
+        poem.status = 'draft';
+        persist();
+        mine();
+        focusHeading();
+      }));
+    } else {
+      article.append(element('p', 'Draft', 'muted'));
+      article.append(button('Edit draft', () => { write(poem); focusHeading(); }));
+    }
+    app.append(article);
+  }
+}
+const pages = {read, write, saved, mine};
+for (const tab of document.querySelectorAll('nav button')) {
+  tab.addEventListener('click', () => {
+    if (page !== tab.dataset.page) {
+      const body = app.querySelector('textarea');
+      if (body && (body.value !== body.defaultValue || app.querySelector('input').value !== app.querySelector('input').defaultValue)
+          && !window.confirm('Leave this editor without saving your changes?')) return;
+      pages[tab.dataset.page]();
+      focusHeading();
+    }
+  });
+}
+const unread = samples.filter(poem => !state.votes[poem.id]);
+current = unread[Math.floor(Math.random() * unread.length)];
+read();
+if (storageIssue) document.querySelector('footer').textContent = 'Browser storage is unavailable. Changes may be lost on reload.';
+</script>
+</body>
+</html>
