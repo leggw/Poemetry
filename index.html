@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Read, save, and write poetry, one poem at a time.">
-<title>Stillroom</title>
+<title>Poemetry</title>
 <style>
 :root{color-scheme:light;font-family:system-ui,sans-serif;color:#252a25;background:#eeeee6;--ink:#25352c;--green:#304c3d;--border:#d5d7cb;--paper:#faf9f3;--muted:#555e52}
 *{box-sizing:border-box}body{margin:0}header{border-bottom:1px solid var(--border);padding:1rem max(5vw,1rem);display:flex;justify-content:space-between;align-items:center;gap:.7rem;flex-wrap:wrap}
@@ -17,12 +17,13 @@ h1,h2{font-family:Georgia,serif;font-weight:normal;margin:0 0 1rem}h1{font-size:
 </head>
 <body>
 <header>
-  <span class="brand">Stillroom</span>
+  <span class="brand">Poemetry</span>
   <nav aria-label="Main navigation">
     <button data-page="read" aria-current="page">Read</button>
     <button data-page="write">Write</button>
     <button data-page="saved">Saved</button>
     <button data-page="mine">My poems</button>
+    <button data-page="account">Account</button>
   </nav>
 </header>
 <main id="app"></main>
@@ -40,6 +41,8 @@ h1,h2{font-family:Georgia,serif;font-weight:normal;margin:0 0 1rem}h1{font-size:
     <section hidden aria-label="Poem preview" data-preview-panel></section>
   </form>
 </template>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="supabase-config.js"></script>
 <script>
 'use strict';
 const samples = [
@@ -53,6 +56,17 @@ const samples = [
 const app = document.querySelector('#app');
 const storageKey = 'stillroom-v1';
 let state = {poems:[], votes:{}, saved:[]};
+const remoteConfigured = Boolean(window.POEMETRY_SUPABASE_URL && window.POEMETRY_SUPABASE_PUBLISHABLE_KEY);
+const supabaseClient = remoteConfigured && window.supabase
+  ? window.supabase.createClient(window.POEMETRY_SUPABASE_URL, window.POEMETRY_SUPABASE_PUBLISHABLE_KEY)
+  : null;
+let session = null;
+let userProfile = null;
+let remotePoems = [];
+let remoteVotes = {};
+let remoteSaved = [];
+let sharedPoemIds = new Set();
+let sharedPoems = [];
 let storageIssue = false;
 try {
   const stored = localStorage.getItem(storageKey);
@@ -70,6 +84,57 @@ function persist() {
   if (storageIssue) {
     document.querySelector('footer').textContent = 'Browser storage is unavailable. Changes may be lost on reload.';
   }
+}
+function notify(message) {
+  const notice = element('p', message, 'muted');
+  notice.setAttribute('role', 'status');
+  app.prepend(notice);
+}
+function liveMode() {
+  return Boolean(supabaseClient && session);
+}
+function hasVoted(id) {
+  return remoteVotes[id] || state.votes[id];
+}
+function isSaved(id) {
+  return remoteSaved.includes(id) || state.saved.includes(id);
+}
+function poemFeed() {
+  return [...samples, ...sharedPoems];
+}
+async function loadSharedFeed() {
+  const {data:poems, error} = await supabaseClient.from('poems')
+    .select('id,author_id,title,body,status')
+    .eq('status', 'submitted');
+  if (error) throw error;
+  const authorIds = [...new Set((poems || []).map(poem => poem.author_id))];
+  const authors = authorIds.length
+    ? await supabaseClient.from('profiles').select('id,pen_name').in('id', authorIds)
+    : {data:[], error:null};
+  if (authors.error) throw authors.error;
+  const authorNames = new Map((authors.data || []).map(author => [author.id, author.pen_name]));
+  sharedPoemIds = new Set((poems || []).map(poem => poem.id));
+  sharedPoems = (poems || []).map(poem => ({
+    ...poem,
+    poet: authorNames.get(poem.author_id) || 'A poet'
+  }));
+}
+async function loadAccountData() {
+  if (!liveMode()) return;
+  const [profileResult, poemResult, voteResult, bookmarkResult] = await Promise.all([
+    supabaseClient.from('profiles').select('id,pen_name,public_link').eq('id', session.user.id).single(),
+    supabaseClient.from('poems').select('id,author_id,title,body,status,created_at').eq('author_id', session.user.id).order('created_at', {ascending:false}),
+    supabaseClient.from('votes').select('poem_id,reaction').eq('reader_id', session.user.id),
+    supabaseClient.from('bookmarks').select('poem_id').eq('reader_id', session.user.id)
+  ]);
+  for (const result of [profileResult, poemResult, voteResult, bookmarkResult]) {
+    if (result.error) throw result.error;
+  }
+  userProfile = profileResult.data;
+  remotePoems = poemResult.data || [];
+  remoteVotes = Object.fromEntries((voteResult.data || []).map(vote => [vote.poem_id, vote.reaction]));
+  remoteSaved = (bookmarkResult.data || []).map(bookmark => bookmark.poem_id);
+  await loadSharedFeed();
 }
 
 function element(tag, text, className) {
@@ -105,12 +170,29 @@ function focusHeading() {
   }
 }
 function nextPoem() {
-  const available = samples.filter(poem => !state.votes[poem.id] && !skipped.has(poem.id));
+  const available = poemFeed().filter(poem => !hasVoted(poem.id) && !skipped.has(poem.id));
   current = available[Math.floor(Math.random() * available.length)];
   read();
   focusHeading();
 }
-function toggleSaved(id) {
+async function toggleSaved(id) {
+  if (sharedPoemIds.has(id)) {
+    if (!liveMode()) {
+      account();
+      notify('Sign in to save shared poems.');
+      return;
+    }
+    if (remoteSaved.includes(id)) {
+      const {error} = await supabaseClient.from('bookmarks').delete().eq('reader_id', session.user.id).eq('poem_id', id);
+      if (error) throw error;
+      remoteSaved = remoteSaved.filter(savedId => savedId !== id);
+    } else {
+      const {error} = await supabaseClient.from('bookmarks').insert({reader_id:session.user.id, poem_id:id});
+      if (error) throw error;
+      remoteSaved = [...remoteSaved, id];
+    }
+    return;
+  }
   state.saved = state.saved.includes(id)
     ? state.saved.filter(savedId => savedId !== id)
     : [...state.saved, id];
@@ -134,22 +216,45 @@ function read() {
   const panel = verse(poem);
   panel.className = 'paper';
   const actions = element('div', undefined, 'actions reaction');
-  if (state.votes[poem.id] === 'like') {
+  if (hasVoted(poem.id) === 'like') {
     panel.append(element('p', 'By ' + poem.poet, 'muted'));
-    const save = button(state.saved.includes(poem.id) ? 'Remove bookmark' : 'Save poem', () => {
-      toggleSaved(poem.id);
-      save.textContent = state.saved.includes(poem.id) ? 'Remove bookmark' : 'Save poem';
+    const save = button(isSaved(poem.id) ? 'Remove bookmark' : 'Save poem', async () => {
+      try {
+        await toggleSaved(poem.id);
+        save.textContent = isSaved(poem.id) ? 'Remove bookmark' : 'Save poem';
+      } catch (error) {
+        notify('Could not update your saved poems: ' + error.message);
+      }
     });
     actions.append(save, button('More by this poet', () => profile(poem.poet)), button('Next poem', nextPoem, 'primary'));
   } else {
     for (const [label, value] of [['Liked it','like'], ['Neutral','neutral'], ['Didn’t like it','dislike']]) {
-      actions.append(button(label, () => {
-        state.votes[poem.id] = value;
-        persist();
-        if (value === 'like') {
-          read();
-          app.querySelector('.reaction button').focus();
-        } else nextPoem();
+      actions.append(button(label, async () => {
+        try {
+          if (sharedPoemIds.has(poem.id)) {
+            if (!liveMode()) {
+              account();
+              notify('Sign in to react to shared poems.');
+              return;
+            }
+            const {error} = await supabaseClient.from('votes').upsert({
+              reader_id:session.user.id,
+              poem_id:poem.id,
+              reaction:value
+            });
+            if (error) throw error;
+            remoteVotes[poem.id] = value;
+          } else {
+            state.votes[poem.id] = value;
+            persist();
+          }
+          if (value === 'like') {
+            read();
+            app.querySelector('.reaction button').focus();
+          } else nextPoem();
+        } catch (error) {
+          notify('Could not save your reaction: ' + error.message);
+        }
       }, value === 'like' ? 'primary' : ''));
     }
     actions.append(button('Skip', () => { skipped.add(poem.id); nextPoem(); }, 'quiet'));
@@ -159,7 +264,7 @@ function read() {
 function profile(poet) {
   show('read');
   app.append(element('h1', poet));
-  for (const poem of samples.filter(entry => entry.poet === poet)) {
+  for (const poem of poemFeed().filter(entry => entry.poet === poet)) {
     const article = verse(poem, 'h2');
     article.className = 'item';
     app.append(article);
@@ -170,20 +275,40 @@ function profile(poet) {
 function saved() {
   show('saved');
   app.append(element('h1', 'Saved poems'));
-  if (!state.saved.length) app.append(element('p', 'Poems you bookmark after liking them will appear here.', 'muted'));
-  for (const id of state.saved) {
-    const poem = samples.find(entry => entry.id === id);
+  const savedIds = [...new Set([...state.saved, ...remoteSaved])];
+  if (!savedIds.length) app.append(element('p', 'Poems you bookmark after liking them will appear here.', 'muted'));
+  for (const id of savedIds) {
+    const poem = poemFeed().find(entry => entry.id === id);
     if (!poem) continue;
     const article = verse(poem, 'h2');
     article.className = 'item';
     article.append(element('p', 'By ' + poem.poet, 'muted'));
-    article.append(button('Remove bookmark', () => { toggleSaved(id); saved(); focusHeading(); }));
+    article.append(button('Remove bookmark', async () => {
+      try {
+        await toggleSaved(id);
+        saved();
+        focusHeading();
+      } catch (error) {
+        notify('Could not update your saved poems: ' + error.message);
+      }
+    }));
     app.append(article);
   }
 }
 function write(poem = null) {
+  if (remoteConfigured && !supabaseClient) {
+    account();
+    notify('Live accounts are unavailable. Check your Supabase configuration and reload.');
+    return;
+  }
+  if (supabaseClient && !liveMode()) {
+    account();
+    notify('Sign in to write and store poems in your account.');
+    return;
+  }
   show('write');
   app.append(document.querySelector('#editor').content.cloneNode(true));
+  if (liveMode()) app.querySelector('[type="submit"].primary').textContent = 'Submit to shared pool';
   const form = app.querySelector('form');
   const title = form.elements.title;
   const body = form.elements.body;
@@ -199,7 +324,7 @@ function write(poem = null) {
     preview.replaceChildren(verse(entry(), 'h2'));
     preview.hidden = false;
   });
-  form.addEventListener('submit', event => {
+  form.addEventListener('submit', async event => {
     event.preventDefault();
     if (!body.value.trim()) {
       body.setCustomValidity('Enter at least one line.');
@@ -207,28 +332,67 @@ function write(poem = null) {
       return;
     }
     const status = event.submitter?.value || 'draft';
-    const id = poem?.id || Date.now() + '-' + Math.random().toString(36).slice(2);
+    const id = poem?.id || (liveMode() ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2));
     const updated = {...entry(), id, status};
-    state.poems = [updated, ...state.poems.filter(item => item.id !== id)];
-    persist();
-    mine();
-    focusHeading();
+    try {
+      if (liveMode()) {
+        const {error} = await supabaseClient.from('poems').upsert({
+          ...updated,
+          author_id:session.user.id,
+          updated_at:new Date().toISOString()
+        });
+        if (error) throw error;
+        await loadAccountData();
+      } else {
+        state.poems = [updated, ...state.poems.filter(item => item.id !== id)];
+        persist();
+      }
+      mine();
+      focusHeading();
+    } catch (error) {
+      notify('Could not save your poem: ' + error.message);
+    }
   });
 }
 function mine() {
   show('mine');
   app.append(element('h1', 'My poems'));
-  if (!state.poems.length) app.append(element('p', 'Drafts and demo submissions will appear here.', 'muted'));
-  for (const poem of state.poems) {
+  if (supabaseClient && !liveMode()) {
+    app.append(element('p', 'Sign in to see your account’s poems.', 'muted'));
+    return;
+  }
+  const poems = liveMode() ? remotePoems : state.poems;
+  if (!poems.length) app.append(element('p', 'Drafts and submissions will appear here.', 'muted'));
+  for (const poem of poems) {
     const article = verse(poem, 'h2');
     article.className = 'item';
     if (poem.status === 'submitted') {
-      article.append(element('p', 'In demo pool · Only visible in this browser', 'muted'));
-      article.append(button('Withdraw to drafts', () => {
-        poem.status = 'draft';
-        persist();
-        mine();
-        focusHeading();
+      article.append(element('p', liveMode() ? 'Submitted to the shared poem pool' : 'In demo pool · Only visible in this browser', 'muted'));
+      if (liveMode()) {
+        supabaseClient.rpc('reaction_totals', {p_poem_id:poem.id}).then(({data, error}) => {
+          if (error) {
+            notify('Could not load reaction totals: ' + error.message);
+            return;
+          }
+          const totals = data && data[0];
+          if (totals) article.append(element('p', `Reactions · ${totals.likes} liked · ${totals.neutral} neutral · ${totals.dislikes} didn’t like`, 'muted'));
+        });
+      }
+      article.append(button('Withdraw to drafts', async () => {
+        try {
+          if (liveMode()) {
+            const {error} = await supabaseClient.from('poems').update({status:'draft'}).eq('id', poem.id);
+            if (error) throw error;
+            await loadAccountData();
+          } else {
+            poem.status = 'draft';
+            persist();
+          }
+          mine();
+          focusHeading();
+        } catch (error) {
+          notify('Could not withdraw your poem: ' + error.message);
+        }
       }));
     } else {
       article.append(element('p', 'Draft', 'muted'));
@@ -237,7 +401,86 @@ function mine() {
     app.append(article);
   }
 }
-const pages = {read, write, saved, mine};
+function account() {
+  show('account');
+  app.append(element('h1', 'Account'));
+  if (!supabaseClient) {
+    app.append(element('p', remoteConfigured
+      ? 'Supabase could not be loaded. Check your internet connection and reload.'
+      : 'Live accounts are not configured yet. Add your Supabase project URL and publishable key to supabase-config.js, then run the setup in the README.'));
+    return;
+  }
+  if (!liveMode()) {
+    app.append(element('p', 'Sign in with an email link to save poems and publish to the shared pool.', 'muted'));
+    const form = element('form');
+    const label = element('label', 'Email');
+    const email = element('input');
+    email.type = 'email';
+    email.name = 'email';
+    email.required = true;
+    email.autocomplete = 'email';
+    label.append(email);
+    const submit = element('button', 'Email me a sign-in link', 'primary');
+    submit.type = 'submit';
+    form.append(label, submit);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      submit.disabled = true;
+      try {
+        const {error} = await supabaseClient.auth.signInWithOtp({
+          email:email.value.trim(),
+          options:{emailRedirectTo:window.location.href}
+        });
+        if (error) throw error;
+        notify('Check your email for a sign-in link.');
+      } catch (error) {
+        notify('Could not send the sign-in link: ' + error.message);
+      } finally {
+        submit.disabled = false;
+      }
+    });
+    app.append(form);
+    return;
+  }
+  app.append(element('p', 'Signed in. Your email stays private.', 'muted'));
+  const form = element('form');
+  const penNameLabel = element('label', 'Pen name');
+  const penName = element('input');
+  penName.name = 'pen_name';
+  penName.required = true;
+  penName.maxLength = 80;
+  penName.value = userProfile?.pen_name || '';
+  penNameLabel.append(penName);
+  const linkLabel = element('label', 'Public link (optional)');
+  const publicLink = element('input');
+  publicLink.name = 'public_link';
+  publicLink.type = 'url';
+  publicLink.value = userProfile?.public_link || '';
+  linkLabel.append(publicLink);
+  const save = element('button', 'Save profile', 'primary');
+  save.type = 'submit';
+  form.append(penNameLabel, linkLabel, save);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    try {
+      const {error} = await supabaseClient.from('profiles').update({
+        pen_name:penName.value.trim(),
+        public_link:publicLink.value.trim() || null
+      }).eq('id', session.user.id);
+      if (error) throw error;
+      await loadAccountData();
+      account();
+      notify('Profile saved.');
+    } catch (error) {
+      notify('Could not save your profile: ' + error.message);
+    }
+  });
+  app.append(form, button('Sign out', async () => {
+    const {error} = await supabaseClient.auth.signOut();
+    if (error) notify('Could not sign out: ' + error.message);
+  }));
+}
+const pages = {read, write, saved, mine, account};
 for (const tab of document.querySelectorAll('nav button')) {
   tab.addEventListener('click', () => {
     if (page !== tab.dataset.page) {
@@ -249,9 +492,61 @@ for (const tab of document.querySelectorAll('nav button')) {
     }
   });
 }
-const unread = samples.filter(poem => !state.votes[poem.id]);
-current = unread[Math.floor(Math.random() * unread.length)];
-read();
+function refreshPage() {
+  if (page === 'account') account();
+  else if (page === 'saved') saved();
+  else if (page === 'mine') mine();
+  else read();
+}
+async function initialize() {
+  if (!remoteConfigured) {
+    const unread = samples.filter(poem => !hasVoted(poem.id));
+    current = unread[Math.floor(Math.random() * unread.length)] || null;
+    read();
+    return;
+  }
+  if (!supabaseClient) {
+    document.querySelector('footer').textContent = 'Live accounts unavailable: the Supabase client could not load. The local demo remains available.';
+    const unread = samples.filter(poem => !hasVoted(poem.id));
+    current = unread[Math.floor(Math.random() * unread.length)] || null;
+    read();
+    return;
+  }
+  try {
+    const {data, error} = await supabaseClient.auth.getSession();
+    if (error) throw error;
+    session = data.session;
+    await loadSharedFeed();
+    if (session) await loadAccountData();
+    supabaseClient.auth.onAuthStateChange((_event, nextSession) => {
+      session = nextSession;
+      if (!session) {
+        userProfile = null;
+        remotePoems = [];
+        remoteVotes = {};
+        remoteSaved = [];
+      }
+      window.setTimeout(async () => {
+        try {
+          if (session) await loadAccountData();
+          else await loadSharedFeed();
+          refreshPage();
+        } catch (error) {
+          notify('Could not load your account data: ' + error.message);
+        }
+      }, 0);
+    });
+    document.querySelector('footer').textContent = 'Connected to Supabase · Your account data is private unless you submit a poem.';
+    current = poemFeed().find(poem => !hasVoted(poem.id)) || null;
+    read();
+  } catch (error) {
+    document.querySelector('footer').textContent = 'Could not connect to Supabase: ' + error.message;
+    const unread = samples.filter(poem => !hasVoted(poem.id));
+    current = unread[Math.floor(Math.random() * unread.length)] || null;
+    read();
+  }
+}
+initialize();
 if (storageIssue) document.querySelector('footer').textContent = 'Browser storage is unavailable. Changes may be lost on reload.';
 </script>
 </body>
