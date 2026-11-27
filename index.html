@@ -6,13 +6,68 @@
 <meta name="description" content="Read, save, and write poetry, one poem at a time.">
 <title>Poemetry</title>
 <style>
-:root{color-scheme:light;font-family:system-ui,sans-serif;color:#252a25;background:#eeeee6;--ink:#25352c;--green:#304c3d;--border:#d5d7cb;--paper:#faf9f3;--muted:#555e52}
-*{box-sizing:border-box}body{margin:0}header{border-bottom:1px solid var(--border);padding:1rem max(5vw,1rem);display:flex;justify-content:space-between;align-items:center;gap:.7rem;flex-wrap:wrap}
-.brand{font: bold 1.9rem Georgia,serif;color:var(--green);letter-spacing:-.05em}nav,.actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
-button,input,textarea{font:inherit}button{cursor:pointer;border:1px solid var(--border);border-radius:5px;padding:.65rem .85rem;background:var(--paper);color:var(--ink);min-height:44px}button:hover{border-color:var(--green)}button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid #677f57;outline-offset:3px}
-nav button,.quiet{background:transparent;border-color:transparent}nav [aria-current="page"],.primary{background:var(--green);border-color:var(--green);color:white}
-main,footer{width:min(100% - 2rem, 48rem);margin:auto}main{padding:clamp(1.8rem,6vw,4.5rem) 0 1.5rem}footer{border-top:1px solid var(--border);color:var(--muted);padding:1rem 0 2rem;font-size:.875rem}
-h1,h2{font-family:Georgia,serif;font-weight:normal;margin:0 0 1rem}h1{font-size:clamp(2rem,5vw,3.3rem);letter-spacing:-.045em;line-height:1.08}h2{font-size:1.6rem}p{line-height:1.55}.paper{background:var(--paper);border:1px solid var(--border);border-radius:8px;padding:clamp(1.2rem,6vw,3.8rem);box-shadow:0 10px 30px #25352c0a}.verse{white-space:pre-wrap;overflow-wrap:anywhere;font:clamp(1.1rem,3vw,1.35rem)/1.65 Georgia,serif;tab-size:4;margin:1.5rem 0 0}.reaction{margin-top:1.25rem}.muted{color:var(--muted)}.item{padding:1.2rem 0;border-bottom:1px solid var(--border)}.item:last-child{border:0}.item h2{margin-bottom:.5rem}form{display:grid;gap:1rem}label{display:grid;gap:.4rem}input,textarea{width:100%;background:white;color:inherit;border:1px solid #aeb5a7;border-radius:5px;padding:.7rem}textarea{min-height:14rem;resize:vertical;line-height:1.5}a{color:var(--green)}[hidden]{display:none!important}
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  color: #edf2eb;
+  background: #141a16;
+  --ink: #edf2eb;
+  --green: #a8c9aa;
+  --green-hover: #bdd9bf;
+  --border: #3b473f;
+  --paper: #1e2721;
+  --muted: #b0bdb3;
+  --focus: #f2d18a;
+  --button-ink: #152018;
+}
+*{box-sizing:border-box}
+body{margin:0}
+header{border-bottom:1px solid var(--border);padding:1rem max(5vw,1rem);display:flex;justify-content:space-between;align-items:center;gap:.7rem;flex-wrap:wrap}
+.brand{font:bold 1.9rem Georgia,serif;color:var(--green);letter-spacing:-.05em}
+nav,.actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+button,input,textarea{font:inherit}
+button{cursor:pointer;border:1px solid var(--border);border-radius:6px;padding:.75rem 1rem;background:var(--paper);color:var(--ink);min-height:48px}
+button:hover{border-color:var(--green)}
+button:disabled{cursor:wait;opacity:.65}
+button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+nav button,.quiet{background:transparent;border-color:transparent}
+nav [aria-current="page"],.primary{background:var(--green);border-color:var(--green);color:var(--button-ink)}
+.primary:hover,nav [aria-current="page"]:hover{background:var(--green-hover);border-color:var(--green-hover)}
+main,footer{width:min(100% - 2rem, 48rem);margin:auto}
+main{padding:clamp(1.8rem,6vw,4.5rem) 0 1.5rem}
+footer{border-top:1px solid var(--border);color:var(--muted);padding:1rem 0 2rem;font-size:.875rem}
+h1,h2{font-family:Georgia,serif;font-weight:normal;margin:0 0 1rem}
+h1{font-size:clamp(2rem,5vw,3.3rem);letter-spacing:-.045em;line-height:1.08}
+h2{font-size:1.6rem}
+p{line-height:1.55}
+.paper{background:var(--paper);border:1px solid var(--border);border-radius:8px;padding:clamp(1.2rem,6vw,3.8rem);box-shadow:0 10px 30px #0005}
+.verse{white-space:pre-wrap;overflow-wrap:anywhere;font:clamp(1.1rem,3vw,1.35rem)/1.65 Georgia,serif;tab-size:4;margin:1.5rem 0 0}
+.reaction{justify-content:center;margin-top:1.25rem}
+.reaction button{flex:1 1 9rem;max-width:11rem;min-height:3.5rem;text-align:center}
+.reaction .quiet{border-color:var(--border)}
+.muted{color:var(--muted)}
+.item{padding:1.2rem 0;border-bottom:1px solid var(--border)}
+.item:last-child{border:0}
+.item h2{margin-bottom:.5rem}
+.saved-list{display:grid;gap:.75rem}
+.saved-card{overflow:hidden;border:1px solid var(--border);border-radius:8px;background:var(--paper)}
+.saved-card summary{padding:1rem 1.25rem;cursor:pointer}
+.saved-card summary::marker{color:var(--green)}
+.saved-card summary:hover .saved-title{color:var(--green)}
+.saved-summary{display:grid;gap:.35rem}
+.saved-title{font:1.35rem Georgia,serif}
+.saved-preview{color:var(--muted);line-height:1.45}
+.saved-card[open] summary{border-bottom:1px solid var(--border);margin-bottom:1rem}
+.saved-content{padding:0 1.25rem 1.25rem}
+.saved-content .verse{margin:0 0 1rem}
+form{display:grid;gap:1rem}
+label{display:grid;gap:.4rem}
+input,textarea{width:100%;background:var(--paper);color:var(--ink);border:1px solid #66746a;border-radius:5px;padding:.7rem}
+input::placeholder,textarea::placeholder{color:var(--muted)}
+textarea{min-height:14rem;resize:vertical;line-height:1.5}
+a{color:var(--green)}
+a:hover{color:var(--green-hover)}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -32,7 +87,7 @@ h1,h2{font-family:Georgia,serif;font-weight:normal;margin:0 0 1rem}h1{font-size:
   <h1 id="editor-title">Write a poem</h1>
   <form class="paper">
     <label>Title (optional)<input name="title" maxlength="160"></label>
-    <label>Poem<textarea name="body" required maxlength="20000" placeholder="Start with a line…"></textarea></label>
+    <label>Poem<textarea name="body" required maxlength="300000" placeholder="Start with a line…"></textarea></label>
     <div class="actions">
       <button type="button" data-preview>Preview</button>
       <button type="submit" value="draft">Save draft</button>
@@ -250,7 +305,7 @@ function read() {
           }
           if (value === 'like') {
             read();
-            app.querySelector('.reaction button').focus();
+            focusHeading();
           } else nextPoem();
         } catch (error) {
           notify('Could not save your reaction: ' + error.message);
@@ -277,13 +332,24 @@ function saved() {
   app.append(element('h1', 'Saved poems'));
   const savedIds = [...new Set([...state.saved, ...remoteSaved])];
   if (!savedIds.length) app.append(element('p', 'Poems you bookmark after liking them will appear here.', 'muted'));
+  const list = element('div', undefined, 'saved-list');
   for (const id of savedIds) {
     const poem = poemFeed().find(entry => entry.id === id);
     if (!poem) continue;
-    const article = verse(poem, 'h2');
-    article.className = 'item';
-    article.append(element('p', 'By ' + poem.poet, 'muted'));
-    article.append(button('Remove bookmark', async () => {
+    const card = element('details', undefined, 'saved-card');
+    const summary = element('summary');
+    const summaryContent = element('span', undefined, 'saved-summary');
+    const excerpt = poem.body.replace(/\s+/g, ' ').trim();
+    const preview = excerpt.length > 160 ? excerpt.slice(0, 157).trimEnd() + '…' : excerpt;
+    summaryContent.append(
+      element('span', poem.title || 'Untitled', 'saved-title'),
+      element('span', 'By ' + poem.poet, 'muted'),
+      element('span', preview, 'saved-preview')
+    );
+    summary.append(summaryContent);
+    const content = element('div', undefined, 'saved-content');
+    content.append(element('p', poem.body, 'verse'));
+    content.append(button('Remove bookmark', async () => {
       try {
         await toggleSaved(id);
         saved();
@@ -292,8 +358,10 @@ function saved() {
         notify('Could not update your saved poems: ' + error.message);
       }
     }));
-    app.append(article);
+    card.append(summary, content);
+    list.append(card);
   }
+  app.append(list);
 }
 function write(poem = null) {
   if (remoteConfigured && !supabaseClient) {

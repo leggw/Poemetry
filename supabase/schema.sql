@@ -9,7 +9,7 @@ create table public.poems (
   id uuid primary key default gen_random_uuid(),
   author_id uuid not null references public.profiles (id) on delete cascade,
   title text not null default '' check (char_length(title) <= 160),
-  body text not null check (char_length(body) between 1 and 20000),
+  body text not null check (char_length(body) between 1 and 300000),
   status text not null default 'draft' check (status in ('draft', 'submitted')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
