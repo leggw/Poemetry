@@ -2,6 +2,8 @@
 
 A small web app for discovering poetry one poem at a time. Read a random poem before seeing who wrote it, leave a quick reaction, and save the poems you want to return to.
 
+Live Demo: [Poemetry](https://leggw.github.io/Poemetry/)
+
 ## Features
 
 - Read sample poems and react with **Liked it**, **Neutral**, or **Didn’t like it**.
